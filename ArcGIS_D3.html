@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Algerian Wilayas Dashboard | ArcGIS + D3.js</title>
+
+  <!-- ArcGIS Maps SDK CSS -->
+  <link rel="stylesheet"
+        href="https://js.arcgis.com/5.2/@arcgis/core/assets/esri/themes/light/main.css">
+
+  <!-- D3.js (loaded directly from CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    /* Everything fits the screen: sizes in %, no page scroll */
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: clamp(11px, 1.7vmin, 17px);
+      color: #1d2939;
+      background: #f3f6fa;
+    }
+
+    .page-header {
+      flex: 0 0 11%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2%;
+      padding: 0 1.5%;
+      background: #ffffff;
+      border-bottom: 1px solid #dce3eb;
+    }
+
+    h1 { margin: 0; color: #173b5e; font-size: 1.7em; }
+
+    .controls { display: flex; gap: 3%; justify-content: flex-end; width: 60%; }
+
+    .control { display: grid; gap: 4px; width: 32%; font-weight: bold; color: #344054; }
+
+    select {
+      width: 100%;
+      padding: 4% 3%;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: white;
+      font: inherit;
+    }
+
+    /* Map and chart side by side, on the same level */
+    .dashboard {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      gap: 1%;
+      padding: 1%;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      border: 1px solid #e1e7ef;
+      border-radius: 12px;
+      background: white;
+    }
+
+    .panel.drop-target { outline: 3px dashed #087e8b; outline-offset: -3px; }
+
+    .panel-heading { padding: 1.5% 2%; }
+    .panel-heading h2 { margin: 0; color: #173b5e; font-size: 1.25em; }
+    .panel-heading p { margin: 0.5% 0 0; color: #667085; font-size: 0.9em; }
+
+    .map-box { position: relative; flex: 1; min-height: 0; }
+    #viewDiv { width: 100%; height: 100%; }
+    #basemapSelect { position: absolute; top: 2%; right: 2%; width: 30%; padding: 1%; }
+
+    /* Zoom lens: inset in the bottom-left corner of the map */
+    .lens-box {
+      position: absolute;
+      left: 2%;
+      bottom: 5%;
+      width: 36%;
+      height: 40%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 2px solid #111827;
+      background: white;
+    }
+
+    #lensDiv { flex: 1; min-height: 0; pointer-events: none; }
+
+    .lens-controls { display: flex; align-items: center; gap: 4%; padding: 1% 3%; font-size: 0.85em; }
+    .lens-controls input { flex: 1; min-width: 0; }
+
+    #chart { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+    #chart svg { position: absolute; width: 100%; height: 100%; touch-action: none; }
+
+    .bar, .slice { stroke: #ffffff; stroke-width: 1.5px; cursor: pointer; }
+    .slice { cursor: grab; }
+    .bar:hover, .slice:hover { opacity: 0.8; }
+    .bar.selected, .slice.selected { stroke: #111827; stroke-width: 3.5px; }
+
+    .bubble { stroke: #ffffff; stroke-width: 1.5px; cursor: grab; }
+    .bubble:hover { opacity: 0.8; }
+    .bubble.selected { stroke: #111827; stroke-width: 3.5px; }
+    .bubble-label {
+      fill: #111827;
+      stroke: rgba(255, 255, 255, 0.8);
+      stroke-width: 3px;
+      paint-order: stroke;
+      text-anchor: middle;
+      pointer-events: none;
+    }
+
+    .leader { fill: none; stroke: #98a2b3; }
+    .pie-label { fill: #1d2939; font-size: 0.95em; cursor: pointer; }
+    .pie-label.selected { font-weight: bold; }
+
+    .axis path, .axis line { stroke: #98a2b3; }
+    .axis text { fill: #475467; font-size: 0.9em; }
+    .axis-label { fill: #344054; font-weight: bold; }
+
+    /* Key of the colour-blind safe mode */
+    .color-key { display: flex; align-items: center; justify-content: center; gap: 2%; font-size: 0.85em; }
+    .color-key[hidden] { display: none; }
+    .color-ramp { width: 25%; height: 0.8em; border-radius: 3px; }
+
+    .drag-ghost {
+      position: fixed;
+      padding: 4px 10px;
+      border: 2px solid #111827;
+      border-radius: 6px;
+      background: white;
+      font-weight: bold;
+      pointer-events: none;
+      transform: translate(-50%, -130%);
+      z-index: 1000;
+    }
+
+    .selection-info { margin: 1% 2%; padding: 1% 2%; border-radius: 7px; background: #f1f6fb; }
+
+    footer { padding: 0 1% 0.5%; color: #667085; font-size: 0.8em; text-align: center; }
+
+    /* Narrow screens: map above chart, still without scroll */
+    @media (orientation: portrait) {
+      .dashboard {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .page-header { flex-direction: column; justify-content: center; }
+      .controls { width: 100%; }
+    }
+  </style>
+</head>
+
+<body>
+  <header class="page-header">
+    <h1>Algerian Wilayas Dashboard</h1>
+
+    <div class="controls">
+      <label class="control">
+        <span>Chart</span>
+        <select id="chartSelect">
+          <option value="bar">Bar chart</option>
+          <option value="pie">Pie chart</option>
+          <option value="bubble">Bubble chart</option>
+        </select>
+      </label>
+      <label class="control">
+        <span>Indicator</span>
+        <select id="metricSelect">
+          <option value="population">Population (millions)</option>
+          <option value="unemployment">Unemployment (%)</option>
+        </select>
+      </label>
+      <label class="control">
+        <span>Colors</span>
+        <select id="paletteSelect">
+          <option value="normal">Normal</option>
+          <option value="safe">Color-blind safe (ColorBrewer)</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main class="dashboard">
+    <section class="panel" id="mapPanel">
+      <div class="panel-heading">
+        <h2>Interactive map</h2>
+        <p>Click a marker to select it. Move the mouse to zoom in the lens.</p>
+      </div>
+      <div class="map-box">
+        <div id="viewDiv"></div>
+        <select id="basemapSelect" aria-label="Map type">
+          <option value="streets-vector">Streets</option>
+          <option value="satellite">Satellite</option>
+          <option value="hybrid">Satellite + names</option>
+          <option value="topo-vector">Topographic</option>
+          <option value="gray-vector">Light gray</option>
+        </select>
+        <div class="lens-box">
+          <div id="lensDiv"></div>
+          <label class="lens-controls">
+            Zoom
+            <input type="range" id="lensZoom" min="1" max="5" step="0.5" value="2">
+            <span id="lensZoomValue">+2</span>
+          </label>
+        </div>
+      </div>
+      <p class="selection-info selection-msg">Selected wilaya: none</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2 id="chartTitle"></h2>
+        <p id="chartHint"></p>
+      </div>
+      <div class="color-key" id="colorKey" hidden>
+        <span>Low</span><span class="color-ramp" id="colorRamp"></span><span>High</span>
+      </div>
+      <div id="chart"></div>
+      <p class="selection-info selection-msg">Selected wilaya: none</p>
+    </section>
+  </main>
+
+  <footer>
+    Teaching dataset only. Values are illustrative, not official statistics.
+    Coordinates are approximate city-centre locations.
+  </footer>
+
+  <!-- Application JavaScript -->
+  <script type="module">
+    // =========================================================
+    // 1. IMPORT ARCGIS MODULES DIRECTLY FROM THE ARCGIS CDN
+    // =========================================================
+
+    import EsriMap from "https://js.arcgis.com/5.2/@arcgis/core/Map.js";
+    import MapView from "https://js.arcgis.com/5.2/@arcgis/core/views/MapView.js";
+    import GraphicsLayer from "https://js.arcgis.com/5.2/@arcgis/core/layers/GraphicsLayer.js";
+    import Graphic from "https://js.arcgis.com/5.2/@arcgis/core/Graphic.js";
+    import Point from "https://js.arcgis.com/5.2/@arcgis/core/geometry/Point.js";
+    import SimpleMarkerSymbol from "https://js.arcgis.com/5.2/@arcgis/core/symbols/SimpleMarkerSymbol.js";
+    import Polygon from "https://js.arcgis.com/5.2/@arcgis/core/geometry/Polygon.js";
+    import * as reactiveUtils from "https://js.arcgis.com/5.2/@arcgis/core/core/reactiveUtils.js";
+
+    // D3.js was loaded above as a normal CDN script.
+    const d3 = window.d3;
+
+    // =========================================================
+    // 2. DATA
+    // The values are illustrative teaching data, not official
+    // Algerian demographic or employment statistics.
+    // =========================================================
+
+    const data = [
+      { wilaya: "Algiers",     longitude:  3.0588, latitude: 36.7538, population: 3.00, unemployment: 11.0 },
+      { wilaya: "Oran",        longitude: -0.6417, latitude: 35.6971, population: 1.60, unemployment: 12.5 },
+      { wilaya: "Constantine", longitude:  6.6147, latitude: 36.3650, population: 0.95, unemployment: 13.0 },
+      { wilaya: "Annaba",      longitude:  7.7667, latitude: 36.9000, population: 0.65, unemployment: 10.5 },
+      { wilaya: "Tlemcen",     longitude: -1.3167, latitude: 34.8828, population: 0.75, unemployment: 14.0 },
+      { wilaya: "Bejaia",      longitude:  5.0667, latitude: 36.7500, population: 0.90, unemployment:  9.5 },
+      { wilaya: "Setif",       longitude:  5.4000, latitude: 36.1900, population: 1.00, unemployment: 12.0 },
+      { wilaya: "Ghardaia",    longitude:  3.6736, latitude: 32.4902, population: 0.45, unemployment:  8.5 },
+
+      // TASK 1: new wilayas (illustrative values, not official statistics)
+      { wilaya: "Batna",       longitude:  6.1742, latitude: 35.5559, population: 1.35, unemployment: 12.8 },
+      { wilaya: "Tamanrasset", longitude:  5.5228, latitude: 22.7850, population: 0.30, unemployment:  7.5 }
+    ];
+
+    // =========================================================
+    // 3. STATE, HTML ELEMENTS AND COLOURS
+    // =========================================================
+
+    let selectedWilaya = null;
+    let currentMetric = "population";
+    let currentChart = "bar";
+    let currentPalette = "normal";
+
+    const metricSelect = document.getElementById("metricSelect");
+    const chartSelect = document.getElementById("chartSelect");
+    const paletteSelect = document.getElementById("paletteSelect");
+    const chartTitle = document.getElementById("chartTitle");
+    const chartHint = document.getElementById("chartHint");
+    const chartDiv = document.getElementById("chart");
+    const mapPanel = document.getElementById("mapPanel");
+    const selectionMessages = document.querySelectorAll(".selection-msg");
+
+    // Normal mode: one colour per wilaya.
+    const normalColor = d3.scaleOrdinal()
+      .domain(data.map(d => d.wilaya))
+      .range(d3.schemeTableau10);
+
+    // Safe mode: ColorBrewer has no colour-blind safe palette for 10 categories,
+    // so we use its sequential YlGnBu scheme: darker = higher value.
+    const safeRamp = t => d3.interpolateYlGnBu(0.25 + 0.75 * t);
+
+    function color(wilayaName) {
+      if (currentPalette === "normal") return normalColor(wilayaName);
+
+      const metric = currentMetric;
+      const scale = d3.scaleLinear().domain(d3.extent(data, d => d[metric]));
+      return safeRamp(scale(data.find(d => d.wilaya === wilayaName)[metric]));
+    }
+
+    document.getElementById("colorRamp").style.background =
+      `linear-gradient(to right, ${d3.range(0, 1.01, 0.25).map(safeRamp).join(", ")})`;
+
+    // =========================================================
+    // 4. CREATE THE ARCGIS MAP
+    // =========================================================
+
+    const graphicsLayer = new GraphicsLayer({
+      title: "Algerian wilayas"
+    });
+
+    const lensLayer = new GraphicsLayer();                       // markers of the lens map
+    const lensGraphicByWilaya = new Map();
+    const focusLayer = new GraphicsLayer({ listMode: "hide" });  // zoomed area on main map
+
+    const map = new EsriMap({
+      basemap: "streets-vector",
+      layers: [graphicsLayer, focusLayer]
+    });
+
+    const view = new MapView({
+      container: "viewDiv",
+      map: map,
+      extent: { xmin: -4, ymin: 22, xmax: 10, ymax: 38, spatialReference: { wkid: 4326 } }
+    });
+
+    // Keep a reference to each marker to update its appearance.
+    const graphicByWilaya = new Map();
+
+    // TASK 2: marker colour = wilaya colour; selected = bigger + thick dark outline.
+    function createMarkerSymbol(wilayaName, isSelected) {
+      return new SimpleMarkerSymbol({
+        style: "circle",
+        color: color(wilayaName),
+        size: isSelected ? 18 : 11,
+        outline: {
+          color: isSelected ? "#111827" : "#ffffff",
+          width: isSelected ? 3 : 1.5
+        }
+      });
+    }
+
+    // Create one point graphic for every wilaya.
+    data.forEach(function (d) {
+      const point = new Point({
+        longitude: d.longitude,
+        latitude: d.latitude
+      });
+
+      const marker = new Graphic({
+        geometry: point,
+        symbol: createMarkerSymbol(d.wilaya, false),
+        attributes: {
+          wilaya: d.wilaya,
+          population: d.population,
+          unemployment: d.unemployment
+        },
+        popupTemplate: {
+          title: "{wilaya}",
+          content:
+            "Population: {population} million<br>" +
+            "Unemployment: {unemployment}%"
+        }
+      });
+
+      graphicsLayer.add(marker);
+      graphicByWilaya.set(d.wilaya, marker);
+
+      // Copy of the marker for the lens map (a graphic cannot live in two maps).
+      const lensMarker = new Graphic({
+        geometry: point.clone(),
+        symbol: createMarkerSymbol(d.wilaya, false)
+      });
+
+      lensLayer.add(lensMarker);
+      lensGraphicByWilaya.set(d.wilaya, lensMarker);
+    });
+
+    // =========================================================
+    // 4b. ZOOM LENS: a second map showing the area under the mouse
+    // =========================================================
+
+    const lensMap = new EsriMap({
+      basemap: "streets-vector",
+      layers: [lensLayer]
+    });
+
+    const lensView = new MapView({
+      container: "lensDiv",
+      map: lensMap,
+      center: [3, 35.5],
+      zoom: 6.7,
+      ui: { components: [] },
+      popupEnabled: false,
+      constraints: { snapToZoom: false }
+    });
+
+    // Rectangle on the main map: exactly the area visible in the lens.
+    const focusGraphic = new Graphic({
+      symbol: {
+        type: "simple-fill",
+        color: [0, 0, 0, 0],
+        outline: { color: "#111827", width: 2 }
+      }
+    });
+    focusLayer.add(focusGraphic);
+
+    reactiveUtils.watch(
+      () => lensView.extent,
+      function (extent) {
+        if (!extent) return;
+        const { xmin, ymin, xmax, ymax, spatialReference } = extent;
+
+        focusGraphic.geometry = new Polygon({
+          rings: [[[xmin, ymin], [xmin, ymax], [xmax, ymax], [xmax, ymin], [xmin, ymin]]],
+          spatialReference
+        });
+      }
+    );
+
+    let lensLevels = 2;         // lens zoom = main zoom + lensLevels
+    let lensPoint = null;
+    let lensQueued = false;
+
+    // requestAnimationFrame: at most one lens update per screen refresh.
+    function moveLens(mapPoint) {
+      lensPoint = mapPoint;
+
+      if (lensQueued) return;
+      lensQueued = true;
+
+      requestAnimationFrame(function () {
+        lensQueued = false;
+        lensView.center = lensPoint;
+        lensView.zoom = view.zoom + lensLevels;
+      });
+    }
+
+    // Map type: applied to the main map and to the lens.
+    document.getElementById("basemapSelect").addEventListener("change", function (event) {
+      map.basemap = event.target.value;
+      lensMap.basemap = event.target.value;
+    });
+
+    view.on("pointer-move", function (event) {
+      const mapPoint = view.toMap({ x: event.x, y: event.y });
+      if (mapPoint) moveLens(mapPoint);
+    });
+
+    // Mouse-wheel zoom on the main map also updates the lens.
+    reactiveUtils.watch(
+      () => view.zoom,
+      () => moveLens(lensPoint || view.center)
+    );
+
+    document.getElementById("lensZoom").addEventListener("input", function (event) {
+      lensLevels = Number(event.target.value);
+      document.getElementById("lensZoomValue").textContent = "+" + lensLevels;
+      moveLens(lensPoint || view.center);
+    });
+
+    // =========================================================
+    // 5. D3.JS BAR CHART (drawn at the real size of its panel)
+    // =========================================================
+
+    function drawBarChart(svg, width, height) {
+      const margin = { top: height * 0.05, right: width * 0.03,
+                       bottom: Math.max(height * 0.17, 70), left: Math.max(width * 0.1, 50) };
+      const innerWidth = width - margin.left - margin.right;
+      const innerHeight = height - margin.top - margin.bottom;
+      const value = d => d[currentMetric];
+      const unit = currentMetric === "population" ? " million" : "%";
+
+      const g = svg.append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+      const x = d3.scaleBand()
+        .domain(data.map(d => d.wilaya))
+        .range([0, innerWidth])
+        .padding(0.22);
+
+      const y = d3.scaleLinear()
+        .domain([0, d3.max(data, value) * 1.12])
+        .nice()
+        .range([innerHeight, 0]);
+
+      g.append("g")
+        .attr("class", "axis")
+        .attr("transform", `translate(0,${innerHeight})`)
+        .call(d3.axisBottom(x))
+        .selectAll("text")
+        .attr("transform", "rotate(-40)")
+        .style("text-anchor", "end")
+        .attr("dx", "-0.6em")
+        .attr("dy", "0.2em");
+
+      g.append("g")
+        .attr("class", "axis")
+        .call(d3.axisLeft(y).ticks(6));
+
+      g.append("text")
+        .attr("class", "axis-label")
+        .attr("transform", "rotate(-90)")
+        .attr("x", -innerHeight / 2)
+        .attr("y", -margin.left * 0.7)
+        .attr("text-anchor", "middle")
+        .text(currentMetric === "population" ? "Population (millions)" : "Unemployment (%)");
+
+      g.selectAll(".bar")
+        .data(data)
+        .join("rect")
+        .attr("class", "bar")
+        .attr("x", d => x(d.wilaya))
+        .attr("width", x.bandwidth())
+        .attr("y", d => y(value(d)))
+        .attr("height", d => innerHeight - y(value(d)))
+        .attr("rx", 3)
+        .attr("fill", d => color(d.wilaya))
+        .on("click", function (event, d) {
+          selectWilaya(d.wilaya);
+          zoomToWilaya(d);
+        })
+        .append("title")
+        .text(d => `${d.wilaya}: ${value(d)}${unit}`);
+    }
+
+    // =========================================================
+    // 5b. D3.JS PIE CHART: names written directly.
+    // Slices stay inside the circle: dragging only changes their
+    // order, or drops them on the map to select / zoom.
+    // =========================================================
+
+    // Order of the slices around the circle (survives redraws).
+    let pieOrder = data.map(d => d.wilaya);
+
+    function drawPieChart(svg, width, height) {
+      const radius = Math.min(width * 0.27, height * 0.4);
+      const isPopulation = currentMetric === "population";
+      const value = d => d[currentMetric];
+      const total = d3.sum(data, value);
+      const nameOf = d => d.data ? d.data.wilaya : d.wilaya;
+
+      // Population: share of the total. Unemployment: the wilaya's own rate.
+      const labelValue = d => isPopulation
+        ? (100 * value(d.data) / total).toFixed(0) + "%"
+        : value(d.data) + "%";
+
+      const g = svg.append("g")
+        .attr("transform", `translate(${width / 2},${height / 2})`);
+
+      const pie = d3.pie().value(value).sort(null);
+      const arc = d3.arc().innerRadius(0).outerRadius(radius);
+      const byName = new Map(data.map(d => [d.wilaya, d]));
+      const gap = Math.min(22, height / 12);
+
+      // One group per wilaya: slice, line and name stay together.
+      const pieces = g.selectAll(".piece")
+        .data(data)
+        .join("g")
+        .attr("class", "piece");
+
+      const slices = pieces.append("path")
+        .attr("class", "slice")
+        .attr("fill", d => color(nameOf(d)))
+        .on("click", function (event, d) {
+          selectWilaya(d.data.wilaya);
+          zoomToWilaya(d.data);
+        })
+        .call(dragToMap({
+          start(d) {},
+          // Slices stay in the circle: dragging only changes their order.
+          move(node, d, dx, dy, p) {
+            const box = svg.node().getBoundingClientRect();
+            const px = p.clientX - (box.left + box.width / 2);
+            const py = p.clientY - (box.top + box.height / 2);
+            if (Math.hypot(px, py) < 5) return;
+
+            let angle = Math.atan2(px, -py);          // 0 = top, clockwise
+            if (angle < 0) angle += 2 * Math.PI;
+
+            const name = d.data.wilaya;
+            const others = pieOrder.filter(n => n !== name);
+            const arcs = pie(others.map(n => byName.get(n)));
+            const index = arcs.filter(a => (a.startAngle + a.endAngle) / 2 < angle).length;
+            others.splice(index, 0, name);
+
+            if (others.join() !== pieOrder.join()) {
+              pieOrder = others;
+              layout();
+            }
+          },
+          end() {}
+        }));
+
+      slices.append("title");
+      pieces.append("polyline").attr("class", "leader");
+      pieces.append("text")
+        .attr("class", "pie-label")
+        .attr("dy", "0.35em")
+        .on("click", function (event, l) {
+          selectWilaya(l.d.data.wilaya);
+          zoomToWilaya(l.d.data);
+        });
+
+      // Double-click on the empty background: restore the original order.
+      svg.on("dblclick", function (event) {
+        if (event.target !== this) return;
+        pieOrder = data.map(d => d.wilaya);
+        renderChart();
+      });
+
+      // Draws slices, leader lines and names for the current order.
+      function layout() {
+        const pieData = pie(pieOrder.map(n => byName.get(n)));
+        const arcOf = new Map(pieData.map(d => [d.data.wilaya, d]));
+
+        // Labels outside the pie, one column per side, spread to avoid overlaps.
+        const labels = pieData.map(function (d) {
+          const angle = (d.startAngle + d.endAngle) / 2;
+          return {
+            d,
+            side: angle < Math.PI ? 1 : -1,
+            start: [Math.sin(angle) * radius, -Math.cos(angle) * radius],
+            y: -Math.cos(angle) * radius * 1.15
+          };
+        });
+
+        [1, -1].forEach(function (side) {
+          const column = labels.filter(l => l.side === side).sort((a, b) => a.y - b.y);
+
+          column.forEach(function (l, i) {              // push down
+            if (i > 0) l.y = Math.max(l.y, column[i - 1].y + gap);
+          });
+
+          let limit = height / 2 - gap / 2;             // then keep inside the panel
+          for (let i = column.length - 1; i >= 0; i--) {
+            column[i].y = Math.min(column[i].y, limit);
+            limit = column[i].y - gap;
+          }
+        });
+
+        const labelOf = new Map(labels.map(l => [l.d.data.wilaya, l]));
+
+        slices.datum(d => arcOf.get(nameOf(d))).attr("d", arc);
+
+        slices.select("title")
+          .text(d => isPopulation
+            ? `${d.data.wilaya}: ${value(d.data)} million (${labelValue(d)})`
+            : `${d.data.wilaya}: ${value(d.data)}% unemployment`);
+
+        pieces.select(".leader")
+          .datum(row => labelOf.get(row.wilaya))
+          .attr("points", l => [l.start, [l.side * radius * 1.1, l.y], [l.side * radius * 1.18, l.y]]);
+
+        pieces.select(".pie-label")
+          .datum(row => labelOf.get(row.wilaya))
+          .attr("x", l => l.side * radius * 1.21)
+          .attr("y", l => l.y)
+          .attr("text-anchor", l => l.side === 1 ? "start" : "end")
+          .text(l => `${l.d.data.wilaya} ${labelValue(l.d)}`);
+
+        updateSelection();
+      }
+
+      layout();
+    }
+
+    // =========================================================
+    // 5c. D3.JS BUBBLE CHART: bubble area = value of the indicator
+    // =========================================================
+
+    function drawBubbleChart(svg, width, height) {
+      const unit = currentMetric === "population" ? " million" : "%";
+
+      const root = d3.hierarchy({ children: data })
+        .sum(d => d[currentMetric])
+        .sort((a, b) => b.value - a.value);
+
+      d3.pack().size([width, height]).padding(4)(root);
+
+      const leaves = root.leaves();     // d3.pack gives each bubble its radius r
+
+      // Start scattered, then let the forces gather the bubbles.
+      leaves.forEach(function (d) {
+        d.x = width * (0.1 + 0.8 * Math.random());
+        d.y = height * (0.1 + 0.8 * Math.random());
+      });
+
+      const nodes = svg.selectAll("g")
+        .data(leaves)
+        .join("g");
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+      simulation = d3.forceSimulation(leaves)
+        .force("x", d3.forceX(width / 2).strength(0.04))              // pull to the centre
+        .force("y", d3.forceY(height / 2).strength(0.06))
+        .force("collide", d3.forceCollide(d => d.r + 2).iterations(3)) // no overlap
+        .on("tick", function () {
+          nodes.attr("transform", d => {
+            d.x = clamp(d.x, d.r, width - d.r);                        // stay in the panel
+            d.y = clamp(d.y, d.r, height - d.r);
+            return `translate(${d.x},${d.y})`;
+          });
+        });
+
+      let from;       // position of the bubble when the drag starts
+
+      nodes.append("circle")
+        .attr("class", "bubble")
+        .attr("r", d => d.r)
+        .attr("fill", d => color(d.data.wilaya))
+        .on("click", function (event, d) {
+          selectWilaya(d.data.wilaya);
+          zoomToWilaya(d.data);
+        })
+        .call(dragToMap({
+          start(d) { from = [d.x, d.y]; },
+          move(node, d, dx, dy) {
+            d.fx = from[0] + dx;              // the bubble follows the mouse
+            d.fy = from[1] + dy;              // and pushes the others
+            simulation.alphaTarget(0.3).restart();
+          },
+          end(node, d) {
+            d.fx = null;
+            d.fy = null;
+            simulation.alphaTarget(0);
+          }
+        }))
+        .append("title")
+        .text(d => `${d.data.wilaya}: ${d.data[currentMetric]}${unit}`);
+
+      // Name and value written inside; the text shrinks with the bubble.
+      const labels = nodes.append("text")
+        .attr("class", "bubble-label")
+        .style("font-size", d => Math.min(16, d.r / (d.data.wilaya.length * 0.32)) + "px");
+
+      labels.append("tspan")
+        .attr("x", 0)
+        .text(d => d.data.wilaya);
+
+      labels.append("tspan")
+        .attr("x", 0)
+        .attr("dy", "1.2em")
+        .text(d => d.data[currentMetric] + (currentMetric === "population" ? " M" : "%"));
+    }
+
+    // Drag a slice or bubble: move it in the chart, or drop it on the map
+    // to select the wilaya and zoom to it. "shape" says how the item moves.
+    function dragToMap(shape) {
+      let ghost = null;
+      let origin = null;
+      let moved = false;
+
+      const pointerOf = e => (e.changedTouches ? e.changedTouches[0] : e);
+
+      const isInside = function (p, element) {
+        const box = element.getBoundingClientRect();
+        return p.clientX >= box.left && p.clientX <= box.right &&
+               p.clientY >= box.top && p.clientY <= box.bottom;
+      };
+
+      return d3.drag()
+        .container(document.body)
+        .clickDistance(5)                       // a small movement is still a click
+        .on("start", function (event, d) {
+          origin = pointerOf(event.sourceEvent);
+          origin = [origin.clientX, origin.clientY];
+          moved = false;
+          shape.start(d);
+        })
+        .on("drag", function (event, d) {
+          const p = pointerOf(event.sourceEvent);
+          const dx = p.clientX - origin[0];
+          const dy = p.clientY - origin[1];
+
+          if (!moved && Math.hypot(dx, dy) <= 5) return;
+          moved = true;
+
+          const overMap = isInside(p, mapPanel);
+          mapPanel.classList.toggle("drop-target", overMap);
+
+          if (isInside(p, chartDiv)) shape.move(this, d, dx, dy, p);
+
+          // The name follows the mouse once it leaves the chart.
+          if (overMap && !ghost) {
+            ghost = document.createElement("div");
+            ghost.className = "drag-ghost";
+            ghost.textContent = d.data.wilaya;
+            document.body.appendChild(ghost);
+          }
+
+          if (ghost) {
+            ghost.style.left = p.clientX + "px";
+            ghost.style.top = p.clientY + "px";
+          }
+        })
+        .on("end", function (event, d) {
+          const dropped = moved && isInside(pointerOf(event.sourceEvent), mapPanel);
+
+          if (ghost) ghost.remove();
+          ghost = null;
+          mapPanel.classList.remove("drop-target");
+          shape.end(this, d, dropped);
+
+          if (dropped) {
+            selectWilaya(d.data.wilaya);
+            zoomToWilaya(d.data);
+          }
+        });
+    }
+
+    // =========================================================
+    // 6. DRAW THE CHOSEN CHART AND REACT TO THE CONTROLS
+    // =========================================================
+
+    let simulation = null;      // force simulation of the bubble chart
+
+    function renderChart() {
+      const width = chartDiv.clientWidth;
+      const height = chartDiv.clientHeight;
+      if (!width || !height) return;
+
+      if (simulation) simulation.stop();
+      simulation = null;
+      d3.select(chartDiv).selectAll("svg").remove();
+
+      const svg = d3.select(chartDiv)
+        .append("svg")
+        .attr("viewBox", `0 0 ${width} ${height}`)
+        .attr("role", "img")
+        .attr("aria-label", "Comparison of wilayas");
+
+      if (currentChart === "bar") drawBarChart(svg, width, height);
+      else if (currentChart === "pie") drawPieChart(svg, width, height);
+      else drawBubbleChart(svg, width, height);
+
+      updateSelection();
+    }
+
+    function updateDashboard() {
+      const name = currentMetric === "population" ? "Population" : "Unemployment";
+
+      const pieSuffix = currentMetric === "population" ? " distribution" : " rate comparison";
+
+      chartTitle.textContent = name + (currentChart === "pie" ? pieSuffix : " by wilaya");
+
+      chartHint.textContent = {
+        bar: "Click a bar to select a wilaya and zoom the map to it.",
+        pie: "Drag slices to reorder them, or drop one on the map. Double-click the background to reset the order.",
+        bubble: "Drag bubbles to push the others, or drop one on the map."
+      }[currentChart];
+
+      document.getElementById("colorKey").hidden = currentPalette !== "safe";
+
+      renderChart();
+    }
+
+    chartSelect.addEventListener("change", e => { currentChart = e.target.value; updateDashboard(); });
+    metricSelect.addEventListener("change", e => { currentMetric = e.target.value; updateDashboard(); });
+    paletteSelect.addEventListener("change", e => { currentPalette = e.target.value; updateDashboard(); });
+
+    // Redraw when the panel size changes (window resize, other screen).
+    new ResizeObserver(renderChart).observe(chartDiv);
+
+    // =========================================================
+    // 7. SYNCHRONIZE THE MAP AND THE CHART
+    // =========================================================
+
+    function selectWilaya(wilayaName) {
+      selectedWilaya = wilayaName;
+      updateSelection();
+    }
+
+    // Zoom the map to a wilaya (used by the pie chart and the bar chart).
+    async function zoomToWilaya(d) {
+      await view.goTo({
+        center: [d.longitude, d.latitude],
+        zoom: 7
+      });
+
+      moveLens(view.center);        // the lens looks at the selected wilaya
+    }
+
+    function updateSelection() {
+      // A: highlight the selected ArcGIS marker.
+      data.forEach(function (d) {
+        const marker = graphicByWilaya.get(d.wilaya);
+
+        if (marker) {
+          marker.symbol = createMarkerSymbol(d.wilaya, d.wilaya === selectedWilaya);
+        }
+
+        const lensMarker = lensGraphicByWilaya.get(d.wilaya);
+
+        if (lensMarker) {
+          lensMarker.symbol = createMarkerSymbol(d.wilaya, d.wilaya === selectedWilaya);
+        }
+      });
+
+      // B: highlight the selected slice and its name (if the pie is shown).
+      d3.selectAll(".slice")
+        .classed("selected", d => d.data.wilaya === selectedWilaya)
+        .filter(d => d.data.wilaya === selectedWilaya)
+        .raise();
+
+      d3.selectAll(".pie-label")
+        .classed("selected", l => l.d.data.wilaya === selectedWilaya);
+
+      d3.selectAll(".bubble")
+        .classed("selected", d => d.data.wilaya === selectedWilaya);
+
+      // C: highlight the selected bar (if the bar chart is shown).
+      d3.selectAll(".bar")
+        .classed("selected", d => d.wilaya === selectedWilaya)
+        .filter(d => d.wilaya === selectedWilaya)
+        .raise();
+
+      // D: update the selection message in both panels.
+      const message = selectedWilaya
+        ? "Selected wilaya: " + selectedWilaya
+        : "Selected wilaya: none";
+
+      selectionMessages.forEach(function (element) {
+        element.textContent = message;
+      });
+    }
+
+    // Clicking a map marker highlights the corresponding chart bar.
+    view.on("click", async function (event) {
+      const hit = await view.hitTest(event);
+
+      const result = hit.results.find(function (item) {
+        return item.graphic && item.graphic.layer === graphicsLayer;
+      });
+
+      if (result) {
+        const wilayaName = result.graphic.attributes.wilaya;
+        selectWilaya(wilayaName);
+      }
+    });
+
+    // =========================================================
+    // 8. INITIALIZE THE APPLICATION
+    // =========================================================
+
+    updateDashboard();
+
+    view.when(function () {
+      moveLens(view.center);
+      console.log("ArcGIS map is ready.");
+      console.log("Number of wilayas loaded:", data.length);
+    });
+  </script>
+</body>
+</html>
